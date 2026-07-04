@@ -4,8 +4,8 @@ LIBS   = -lpq -lpcap
 
 all: netmonitor captura scanner servidor
 
-netmonitor: netmonitor.c dispositivos.c interfaces.c conexiones.c db.c
-	$(CC) netmonitor.c dispositivos.c interfaces.c conexiones.c db.c -o netmonitor $(CFLAGS) $(LIBS)
+netmonitor: netmonitor.c dispositivos.c interfaces.c conexiones.c logs.c db.c
+	$(CC) netmonitor.c dispositivos.c interfaces.c conexiones.c logs.c db.c -o netmonitor $(CFLAGS) $(LIBS)
 
 captura: captura.c db.c
 	$(CC) captura.c db.c -o captura $(CFLAGS) $(LIBS)
@@ -13,8 +13,8 @@ captura: captura.c db.c
 scanner: scanner.c db.c
 	$(CC) scanner.c db.c -o scanner $(CFLAGS) $(LIBS)
 
-servidor: servidor.c db.c
-	$(CC) servidor.c db.c -o servidor $(CFLAGS) $(LIBS)
+servidor: servidor.c logs.c dispositivos.c db.c
+	$(CC) servidor.c logs.c dispositivos.c db.c -o servidor $(CFLAGS) $(LIBS) -pthread
 
 clean:
 	rm -f netmonitor captura scanner servidor dispositivos conexion

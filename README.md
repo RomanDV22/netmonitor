@@ -264,10 +264,18 @@ Maneja toda la comunicación con PostgreSQL usando libpq.
 - `PGconn *conectar()` — Conecta usando credenciales del #define CONNINFO
 - `void desconectar(PGconn *conn)` — Cierra la conexión y libera memoria
 
-**Importante:** Las credenciales se leen del #define, no del entorno. Para cambiar usuario/contraseña, editar `db.c`:
-```c
-#define CONNINFO "host=localhost dbname=netmonitor_dev user=claude password=tu_password"
+**Importante:** Las credenciales se leen de variables de entorno, no de un `#define`
+hardcodeado. `conectar()` arma el connstring dinámicamente:
+
+```bash
+export NETMONITOR_DB_HOST=localhost   # opcional, default: localhost
+export NETMONITOR_DB_NAME=netmonitor_dev  # opcional, default: netmonitor_dev
+export NETMONITOR_DB_USER=claude      # opcional, default: claude
+export NETMONITOR_DB_PASS=tu_password # si no se setea, usa ~/.pgpass
 ```
+
+Si `NETMONITOR_DB_PASS` no está seteada, el connstring omite `password=` y PostgreSQL
+resuelve la contraseña vía `~/.pgpass` (ver sección de configuración inicial).
 
 ### dispositivos.c / dispositivos.h — Gestión de dispositivos
 
@@ -330,9 +338,22 @@ Servidor TCP en puerto 8080 que responde a requests HTTP.
 
 | Endpoint | Método | Parámetros | Comportamiento |
 |----------|--------|-----------|-----------------|
-| `/` | GET | - | Lista endpoints disponibles |
+| `/` | GET | - | Sirve el frontend web (`www/index.html`) |
 | `/vulnerable` | GET | `nombre=X` | Busca dispositivo — **SQL vulnerable** |
 | `/seguro` | GET | `nombre=X` | Busca dispositivo — **SQL parametrizado** |
+| `/api/dispositivos` | GET | - | Lista de dispositivos en JSON |
+| `/api/dispositivos` | POST | body: `nombre,ip,mac,tipo` | Crea un dispositivo (form-urlencoded) |
+| `/api/dispositivos` | DELETE | `id=X` | Elimina un dispositivo |
+| `/api/conexiones` | GET | - | Mapa de conexiones en JSON |
+| `/api/trafico` | GET | `limite=N` (opcional, def. 20, máx. 100) | Últimos paquetes capturados en JSON |
+| `/script.js` | GET | - | JS del frontend web |
+
+El frontend (`www/index.html`) incluye un formulario para agregar dispositivos,
+un botón "Eliminar" por fila, y una sección de tráfico en tiempo real que
+refresca cada 3 segundos (barra por protocolo + tabla de últimos paquetes).
+
+El servidor ahora atiende cada conexión en su propio thread (pthreads), y registra
+cada request (IP, endpoint, autenticado, status) en la tabla `logs` para auditoría.
 
 **Autenticación:**
 - Tipo: HTTP Basic Auth (RFC 7617)

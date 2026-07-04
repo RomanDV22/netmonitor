@@ -5,6 +5,7 @@
 #include "dispositivos.h"
 #include "interfaces.h"
 #include "conexiones.h"
+#include "logs.h"
 
 #define MAX 100
 
@@ -29,7 +30,8 @@ void menu() {
     printf("║  5. Ver trafico capturado  ║\n");
     printf("║  6. Gestionar interfaces   ║\n");
     printf("║  7. Gestionar conexiones   ║\n");
-    printf("║  8. Salir                  ║\n");
+    printf("║  8. Ver logs de acceso     ║\n");
+    printf("║  9. Salir                  ║\n");
     printf("╚════════════════════════════╝\n");
     printf("Opción: ");
 }
@@ -364,6 +366,19 @@ int main() {
 
             case 8:
                 limpiar();
+                printf("=== Logs de acceso ===\n\n");
+                printf("Cuantos registros queres ver? (max 50): ");
+                int limite_logs;
+                scanf("%d", &limite_logs);
+                getchar();
+                if (limite_logs <= 0 || limite_logs > 50) limite_logs = 10;
+                listar_logs(conn, limite_logs);
+                printf("Presioná Enter para continuar...");
+                getchar();
+                break;
+
+            case 9:
+                limpiar();
                 printf("Saliendo de NetMonitor...\n");
                 break;
 
@@ -372,7 +387,7 @@ int main() {
                 break;
         }
 
-    } while (opcion != 8);
+    } while (opcion != 9);
 
     desconectar(conn);
     return 0;

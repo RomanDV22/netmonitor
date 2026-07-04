@@ -51,3 +51,19 @@ CREATE TABLE conexiones (
     created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     CHECK (interfaz_a_id <> interfaz_b_id)
 );
+
+-- ─────────────────────────────────────
+--  Etapa 3 — Auditoría del servidor HTTP
+-- ─────────────────────────────────────
+
+-- Un registro por cada request que recibe servidor.c,
+-- para poder ver quién intentó qué (incluido el SQLi educativo).
+CREATE TABLE logs (
+    id              SERIAL PRIMARY KEY,
+    timestamp       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    ip_cliente      VARCHAR(45),
+    metodo          VARCHAR(10),
+    endpoint        VARCHAR(255),
+    autenticado     BOOLEAN,
+    status_code     INTEGER
+);

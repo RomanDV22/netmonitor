@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>NetMonitor</title>
+<style>
+  body { font-family: monospace; background: #111; color: #eee; padding: 2rem; }
+  h1 { color: #4caf50; }
+  table { border-collapse: collapse; width: 100%; margin-bottom: 2rem; }
+  th, td { border: 1px solid #444; padding: 0.4rem 0.8rem; text-align: left; }
+  th { background: #222; }
+  .activo-si { color: #4caf50; }
+  .activo-no { color: #e57373; }
+  form#form-agregar { display: flex; gap: 0.5rem; margin-bottom: 1rem; flex-wrap: wrap; }
+  form#form-agregar input { background: #222; color: #eee; border: 1px solid #444; padding: 0.3rem 0.5rem; }
+  form#form-agregar button { background: #4caf50; color: #111; border: none; padding: 0.3rem 0.8rem; cursor: pointer; }
+  button.eliminar { background: #e57373; color: #111; border: none; padding: 0.2rem 0.6rem; cursor: pointer; }
+  #chart-protocolos { margin-bottom: 1rem; }
+  .barra-fila { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.3rem; }
+  .barra-etiqueta { width: 5rem; }
+  .barra { height: 1rem; background: #4caf50; }
+</style>
+</head>
+<body>
+  <h1>NetMonitor — Mapa de red</h1>
+
+  <h2>Dispositivos</h2>
+  <form id="form-agregar">
+    <input type="text" name="nombre" placeholder="Nombre" required>
+    <input type="text" name="ip" placeholder="IP" required>
+    <input type="text" name="mac" placeholder="MAC">
+    <input type="text" name="tipo" placeholder="Tipo">
+    <button type="submit">Agregar</button>
+  </form>
+  <table id="tabla-dispositivos">
+    <thead>
+      <tr><th>ID</th><th>Nombre</th><th>IP</th><th>MAC</th><th>Tipo</th><th>Activo</th><th></th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <h2>Conexiones</h2>
+  <table id="tabla-conexiones">
+    <thead>
+      <tr><th>ID</th><th>Extremo A</th><th>Extremo B</th><th>Cable</th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <h2>Tráfico en tiempo real</h2>
+  <div id="chart-protocolos"></div>
+  <table id="tabla-trafico">
+    <thead>
+      <tr><th>Protocolo</th><th>IP Origen</th><th>Puerto</th><th>IP Destino</th><th>Puerto</th><th>Bytes</th><th>Timestamp</th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <script src="/script.js"></script>
+</body>
+</html>
