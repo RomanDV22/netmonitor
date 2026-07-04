@@ -19,10 +19,26 @@
   .barra-fila { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.3rem; }
   .barra-etiqueta { width: 5rem; }
   .barra { height: 1rem; background: #4caf50; }
+  form#form-login { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+  form#form-login input { background: #222; color: #eee; border: 1px solid #444; padding: 0.3rem 0.5rem; }
+  form#form-login button { background: #4caf50; color: #111; border: none; padding: 0.3rem 0.8rem; cursor: pointer; }
+  #login-error { color: #e57373; margin-bottom: 1rem; }
 </style>
 </head>
 <body>
   <h1>NetMonitor — Mapa de red</h1>
+
+  <div id="login">
+    <h2>Iniciar sesión</h2>
+    <form id="form-login">
+      <input type="text" name="usuario" placeholder="Usuario" required>
+      <input type="password" name="clave" placeholder="Clave" required>
+      <button type="submit">Entrar</button>
+    </form>
+    <div id="login-error"></div>
+  </div>
+
+  <div id="dashboard" style="display:none">
 
   <h2>Dispositivos</h2>
   <form id="form-agregar">
@@ -55,6 +71,8 @@
     </thead>
     <tbody></tbody>
   </table>
+
+  </div>
 
   <script src="/script.js"></script>
 </body>

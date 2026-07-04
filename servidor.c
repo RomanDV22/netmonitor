@@ -9,9 +9,15 @@
 #include "db.h"
 #include "logs.h"
 #include "dispositivos.h"
+#include "jwt.h"
+
+#define JWT_VALIDEZ_SEG 3600
 
 #define PUERTO   8080
 #define BUFFER   4096
+
+#define RATE_LIMIT_MAX_INTENTOS 5
+#define RATE_LIMIT_VENTANA_SEG  60
 
 // ─────────────────────────────────────
 //  Decodificar Base64
@@ -436,6 +442,74 @@ void api_eliminar_dispositivo(PGconn *conn, int socket, char *request) {
 }
 
 // ─────────────────────────────────────
+//  POST /login — valida usuario/clave
+//  (mismas env vars que Basic Auth) y
+//  devuelve un JWT
+// ─────────────────────────────────────
+// Devuelve el status HTTP realmente enviado, para que manejar_request
+// registre el log con el resultado correcto (login fallido = 401, no 200).
+int api_login(PGconn *conn, int socket, char *body) {
+    char *env_user = getenv("NETMONITOR_USER");
+    char *env_pass = getenv("NETMONITOR_PASS");
+
+    char *usuario = extraer_parametro(body, "usuario=");
+    char *clave   = extraer_parametro(body, "clave=");
+
+    char respuesta[512];
+    int status;
+
+    int credenciales_ok = env_user && env_pass && usuario && clave &&
+        strcmp(usuario, env_user) == 0 && strcmp(clave, env_pass) == 0;
+
+    if (!credenciales_ok) {
+        status = 401;
+        snprintf(respuesta, sizeof(respuesta),
+            "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\n\r\n"
+            "{\"ok\":false,\"error\":\"usuario o clave invalidos\"}");
+    } else {
+        char *token = jwt_generar(usuario, JWT_VALIDEZ_SEG);
+        if (!token) {
+            status = 500;
+            snprintf(respuesta, sizeof(respuesta),
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\n\r\n"
+                "{\"ok\":false,\"error\":\"NETMONITOR_JWT_SECRET no configurada\"}");
+        } else {
+            status = 200;
+            snprintf(respuesta, sizeof(respuesta),
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n"
+                "{\"ok\":true,\"token\":\"%s\"}", token);
+            free(token);
+        }
+    }
+
+    send(socket, respuesta, strlen(respuesta), 0);
+    if (usuario) free(usuario);
+    if (clave) free(clave);
+    return status;
+}
+
+// ─────────────────────────────────────
+//  Extraer "Authorization: Bearer <token>"
+//  y validarlo contra jwt_validar()
+// ─────────────────────────────────────
+int autenticado_bearer(char *request) {
+    char *auth_header = strstr(request, "Authorization: Bearer ");
+    if (!auth_header) return 0;
+
+    auth_header += strlen("Authorization: Bearer ");
+
+    char token[1024] = {0};
+    int i = 0;
+    while (auth_header[i] && auth_header[i] != '\r' && auth_header[i] != '\n' && i < 1023) {
+        token[i] = auth_header[i];
+        i++;
+    }
+    token[i] = '\0';
+
+    return jwt_validar(token, NULL, 0);
+}
+
+// ─────────────────────────────────────
 //  Manejar cada request HTTP
 // ─────────────────────────────────────
 void manejar_request(PGconn *conn, int socket, char *request, const char *ip_cliente) {
@@ -444,63 +518,111 @@ void manejar_request(PGconn *conn, int socket, char *request, const char *ip_cli
     char metodo[10] = "-", endpoint[256] = "-";
     sscanf(request, "%9s %255s", metodo, endpoint);
 
-    if (!autenticado(request)) {
-        char *resp = "HTTP/1.1 401 Unauthorized\r\n"
-                     "WWW-Authenticate: Basic realm=\"NetMonitor\"\r\n"
-                     "Content-Type: text/plain\r\n\r\n"
-                     "Acceso denegado. Credenciales requeridas.\n";
+    // ── 1. Rate limiting: bloquear IPs con demasiados 401 recientes ──
+    if (ip_bloqueada(conn, ip_cliente, RATE_LIMIT_MAX_INTENTOS, RATE_LIMIT_VENTANA_SEG)) {
+        char *resp = "HTTP/1.1 429 Too Many Requests\r\n"
+                     "Retry-After: 60\r\nContent-Type: text/plain\r\n\r\n"
+                     "Demasiados intentos fallidos. Espera un minuto.\n";
         send(socket, resp, strlen(resp), 0);
-        registrar_log(conn, ip_cliente, metodo, endpoint, 0, 401);
-        printf("[AUTH] Acceso denegado\n");
+        registrar_log(conn, ip_cliente, metodo, endpoint, 0, 429);
+        printf("[RATE-LIMIT] IP bloqueada: %s\n", ip_cliente);
         return;
     }
 
-    if (strcmp(metodo, "POST") == 0 && strncmp(endpoint, "/api/dispositivos", strlen("/api/dispositivos")) == 0) {
-        char *cuerpo = strstr(request, "\r\n\r\n");
-        cuerpo = cuerpo ? cuerpo + 4 : "";
-        api_crear_dispositivo(conn, socket, cuerpo);
-        registrar_log(conn, ip_cliente, metodo, endpoint, 1, 201);
-    } else if (strcmp(metodo, "DELETE") == 0 && strncmp(endpoint, "/api/dispositivos", strlen("/api/dispositivos")) == 0) {
-        api_eliminar_dispositivo(conn, socket, request);
-        registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
-    } else if (strstr(request, "GET /vulnerable")) {
-        char *nombre = extraer_parametro(request, "nombre=");
-        if (nombre) {
-            buscar_vulnerable(conn, socket, nombre);
-            free(nombre);
-        }
-        registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
-    } else if (strstr(request, "GET /seguro")) {
-        char *nombre = extraer_parametro(request, "nombre=");
-        if (nombre) {
-            buscar_seguro(conn, socket, nombre);
-            free(nombre);
-        }
-        registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
-    } else if (strstr(request, "GET /api/dispositivos")) {
-        api_dispositivos(conn, socket);
-        registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
-    } else if (strstr(request, "GET /api/conexiones")) {
-        api_conexiones(conn, socket);
-        registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
-    } else if (strstr(request, "GET /api/trafico")) {
-        api_trafico(conn, socket, request);
-        registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
-    } else if (strcmp(endpoint, "/") == 0) {
+    // ── 2. Rutas publicas: sin autenticacion ──
+    if (strcmp(endpoint, "/") == 0) {
         servir_archivo(socket, "www/index.html", "text/html");
         registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
-    } else if (strcmp(endpoint, "/script.js") == 0) {
+        return;
+    }
+    if (strcmp(endpoint, "/script.js") == 0) {
         servir_archivo(socket, "www/script.js", "application/javascript");
         registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
-    } else {
-        char *resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n"
-                     "NetMonitor API\n"
-                     "Endpoints:\n"
-                     "  /vulnerable?nombre=X  (inseguro)\n"
-                     "  /seguro?nombre=X      (seguro)\n";
-        send(socket, resp, strlen(resp), 0);
-        registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
+        return;
     }
+    if (strcmp(metodo, "POST") == 0 && strcmp(endpoint, "/login") == 0) {
+        char *cuerpo = strstr(request, "\r\n\r\n");
+        cuerpo = cuerpo ? cuerpo + 4 : "";
+        int status = api_login(conn, socket, cuerpo);
+        registrar_log(conn, ip_cliente, metodo, endpoint, status == 200, status);
+        return;
+    }
+
+    // ── 3. Demo educativa de SQL injection: Basic Auth (sin cambios) ──
+    if (strncmp(endpoint, "/vulnerable", strlen("/vulnerable")) == 0 ||
+        strncmp(endpoint, "/seguro", strlen("/seguro")) == 0) {
+
+        if (!autenticado(request)) {
+            char *resp = "HTTP/1.1 401 Unauthorized\r\n"
+                         "WWW-Authenticate: Basic realm=\"NetMonitor\"\r\n"
+                         "Content-Type: text/plain\r\n\r\n"
+                         "Acceso denegado. Credenciales requeridas.\n";
+            send(socket, resp, strlen(resp), 0);
+            registrar_log(conn, ip_cliente, metodo, endpoint, 0, 401);
+            printf("[AUTH] Acceso denegado\n");
+            return;
+        }
+
+        if (strstr(request, "GET /vulnerable")) {
+            char *nombre = extraer_parametro(request, "nombre=");
+            if (nombre) {
+                buscar_vulnerable(conn, socket, nombre);
+                free(nombre);
+            }
+        } else if (strstr(request, "GET /seguro")) {
+            char *nombre = extraer_parametro(request, "nombre=");
+            if (nombre) {
+                buscar_seguro(conn, socket, nombre);
+                free(nombre);
+            }
+        }
+        registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
+        return;
+    }
+
+    // ── 4. API de aplicacion: JWT (Bearer token) ──
+    if (strncmp(endpoint, "/api/", strlen("/api/")) == 0) {
+        if (!autenticado_bearer(request)) {
+            char *resp = "HTTP/1.1 401 Unauthorized\r\n"
+                         "WWW-Authenticate: Bearer\r\n"
+                         "Content-Type: application/json\r\n\r\n"
+                         "{\"ok\":false,\"error\":\"token invalido o vencido\"}";
+            send(socket, resp, strlen(resp), 0);
+            registrar_log(conn, ip_cliente, metodo, endpoint, 0, 401);
+            return;
+        }
+
+        if (strcmp(metodo, "POST") == 0 && strncmp(endpoint, "/api/dispositivos", strlen("/api/dispositivos")) == 0) {
+            char *cuerpo = strstr(request, "\r\n\r\n");
+            cuerpo = cuerpo ? cuerpo + 4 : "";
+            api_crear_dispositivo(conn, socket, cuerpo);
+            registrar_log(conn, ip_cliente, metodo, endpoint, 1, 201);
+        } else if (strcmp(metodo, "DELETE") == 0 && strncmp(endpoint, "/api/dispositivos", strlen("/api/dispositivos")) == 0) {
+            api_eliminar_dispositivo(conn, socket, request);
+            registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
+        } else if (strstr(request, "GET /api/dispositivos")) {
+            api_dispositivos(conn, socket);
+            registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
+        } else if (strstr(request, "GET /api/conexiones")) {
+            api_conexiones(conn, socket);
+            registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
+        } else if (strstr(request, "GET /api/trafico")) {
+            api_trafico(conn, socket, request);
+            registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
+        }
+        return;
+    }
+
+    // ── 5. Default ──
+    char *resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n"
+                 "NetMonitor API\n"
+                 "Endpoints:\n"
+                 "  /vulnerable?nombre=X  (Basic Auth)\n"
+                 "  /seguro?nombre=X      (Basic Auth)\n"
+                 "  /login                (POST usuario/clave -> JWT)\n"
+                 "  /api/*                (Bearer token)\n";
+    send(socket, resp, strlen(resp), 0);
+    registrar_log(conn, ip_cliente, metodo, endpoint, 1, 200);
 }
 
 // ─────────────────────────────────────

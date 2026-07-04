@@ -4,8 +4,70 @@ function escapeHtml(valor) {
   return div.innerHTML;
 }
 
+let intervaloTrafico = null;
+
+function getToken() {
+  return localStorage.getItem('nm_token');
+}
+
+function mostrarLogin(mensaje) {
+  if (intervaloTrafico) { clearInterval(intervaloTrafico); intervaloTrafico = null; }
+  localStorage.removeItem('nm_token');
+  document.getElementById('dashboard').style.display = 'none';
+  document.getElementById('login').style.display = 'block';
+  document.getElementById('login-error').textContent = mensaje || '';
+}
+
+function mostrarDashboard() {
+  document.getElementById('login').style.display = 'none';
+  document.getElementById('dashboard').style.display = 'block';
+  cargarDispositivos();
+  cargarConexiones();
+  cargarTrafico();
+  if (!intervaloTrafico) intervaloTrafico = setInterval(cargarTrafico, 3000);
+}
+
+// Wrapper de fetch para /api/*: agrega el Bearer token y, si el
+// servidor responde 401 (token invalido o vencido), vuelve al login.
+async function fetchApi(url, opciones = {}) {
+  opciones.headers = Object.assign({}, opciones.headers, {
+    'Authorization': 'Bearer ' + getToken()
+  });
+  const res = await fetch(url, opciones);
+  if (res.status === 401) {
+    mostrarLogin('Sesión vencida, iniciá sesión de nuevo.');
+    throw new Error('401');
+  }
+  return res;
+}
+
+document.getElementById('form-login').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const form = ev.target;
+  const cuerpo = new URLSearchParams({
+    usuario: form.usuario.value,
+    clave: form.clave.value
+  }).toString();
+
+  const res = await fetch('/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: cuerpo
+  });
+  const datos = await res.json();
+
+  if (!res.ok || !datos.token) {
+    document.getElementById('login-error').textContent = datos.error || 'Login fallido';
+    return;
+  }
+
+  localStorage.setItem('nm_token', datos.token);
+  form.reset();
+  mostrarDashboard();
+});
+
 async function cargarDispositivos() {
-  const res = await fetch('/api/dispositivos');
+  const res = await fetchApi('/api/dispositivos');
   const datos = await res.json();
   const tbody = document.querySelector('#tabla-dispositivos tbody');
   tbody.innerHTML = datos.map(d => `
@@ -22,7 +84,7 @@ async function cargarDispositivos() {
 
   tbody.querySelectorAll('button.eliminar').forEach(btn => {
     btn.addEventListener('click', async () => {
-      await fetch('/api/dispositivos?id=' + btn.dataset.id, { method: 'DELETE' });
+      await fetchApi('/api/dispositivos?id=' + btn.dataset.id, { method: 'DELETE' });
       cargarDispositivos();
     });
   });
@@ -38,7 +100,7 @@ document.getElementById('form-agregar').addEventListener('submit', async (ev) =>
     tipo: form.tipo.value
   }).toString();
 
-  await fetch('/api/dispositivos', {
+  await fetchApi('/api/dispositivos', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: cuerpo
@@ -49,7 +111,7 @@ document.getElementById('form-agregar').addEventListener('submit', async (ev) =>
 });
 
 async function cargarConexiones() {
-  const res = await fetch('/api/conexiones');
+  const res = await fetchApi('/api/conexiones');
   const datos = await res.json();
   const tbody = document.querySelector('#tabla-conexiones tbody');
   tbody.innerHTML = datos.map(c => `
@@ -63,7 +125,7 @@ async function cargarConexiones() {
 }
 
 async function cargarTrafico() {
-  const res = await fetch('/api/trafico');
+  const res = await fetchApi('/api/trafico');
   const datos = await res.json();
 
   const conteo = {};
@@ -93,7 +155,6 @@ async function cargarTrafico() {
   `).join('');
 }
 
-cargarDispositivos();
-cargarConexiones();
-cargarTrafico();
-setInterval(cargarTrafico, 3000);
+if (getToken()) {
+  mostrarDashboard();
+}

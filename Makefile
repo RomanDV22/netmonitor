@@ -13,8 +13,8 @@ captura: captura.c db.c
 scanner: scanner.c db.c
 	$(CC) scanner.c db.c -o scanner $(CFLAGS) $(LIBS)
 
-servidor: servidor.c logs.c dispositivos.c db.c
-	$(CC) servidor.c logs.c dispositivos.c db.c -o servidor $(CFLAGS) $(LIBS) -pthread
+servidor: servidor.c logs.c dispositivos.c jwt.c db.c
+	$(CC) servidor.c logs.c dispositivos.c jwt.c db.c -o servidor $(CFLAGS) $(LIBS) -pthread -lcrypto
 
 clean:
 	rm -f netmonitor captura scanner servidor dispositivos conexion

@@ -66,3 +66,28 @@ void listar_logs(PGconn *conn, int limite) {
     printf("Total mostrado: %d registro(s)\n\n", filas);
     PQclear(res);
 }
+
+// ─────────────────────────────────────
+//  ¿La IP superó el máximo de intentos
+//  fallidos (401) en la última ventana?
+// ─────────────────────────────────────
+int ip_bloqueada(PGconn *conn, const char *ip_cliente, int max_intentos, int ventana_seg) {
+    char ventana_str[16];
+    snprintf(ventana_str, sizeof(ventana_str), "%d", ventana_seg);
+
+    const char *params[2] = {ip_cliente, ventana_str};
+
+    PGresult *res = PQexecParams(conn,
+        "SELECT COUNT(*) FROM logs WHERE ip_cliente = $1 AND status_code = 401 "
+        "AND timestamp > NOW() - ($2 || ' seconds')::interval",
+        2, NULL, params, NULL, NULL, 0
+    );
+
+    int bloqueada = 0;
+    if (PQresultStatus(res) == PGRES_TUPLES_OK && PQntuples(res) > 0) {
+        bloqueada = atoi(PQgetvalue(res, 0, 0)) >= max_intentos;
+    }
+
+    PQclear(res);
+    return bloqueada;
+}

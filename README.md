@@ -23,7 +23,7 @@ Sistema de monitoreo de red en C con PostgreSQL, diseñado para capturar tráfic
 ### Librerías
 ```bash
 sudo apt update
-sudo apt install build-essential libpq-dev libpcap-dev
+sudo apt install build-essential libpq-dev libpcap-dev libssl-dev
 ```
 
 ### Credenciales PostgreSQL
@@ -109,12 +109,15 @@ sudo ./captura
 # Variables de entorno requeridas
 export NETMONITOR_USER=roman
 export NETMONITOR_PASS=tu_password
+export NETMONITOR_JWT_SECRET=un-secreto-largo-y-aleatorio   # para /login y /api/*
 
 ./servidor
 
 # Escucha en puerto 8080
-# Desde la PC: curl -u roman:password http://localhost:8080/vulnerable?nombre=Router-Casa
-# Desde la red: curl -u roman:password http://192.168.0.139:8080/vulnerable?nombre=Router-Casa
+# Demo de SQL injection (Basic Auth):
+# curl -u roman:password http://localhost:8080/vulnerable?nombre=Router-Casa
+# API de aplicación (JWT):
+# curl -X POST -d "usuario=roman&clave=tu_password" http://localhost:8080/login
 ```
 
 #### Scripts de automatización
@@ -336,17 +339,44 @@ Servidor TCP en puerto 8080 que responde a requests HTTP.
 
 **Endpoints:**
 
-| Endpoint | Método | Parámetros | Comportamiento |
-|----------|--------|-----------|-----------------|
-| `/` | GET | - | Sirve el frontend web (`www/index.html`) |
-| `/vulnerable` | GET | `nombre=X` | Busca dispositivo — **SQL vulnerable** |
-| `/seguro` | GET | `nombre=X` | Busca dispositivo — **SQL parametrizado** |
-| `/api/dispositivos` | GET | - | Lista de dispositivos en JSON |
-| `/api/dispositivos` | POST | body: `nombre,ip,mac,tipo` | Crea un dispositivo (form-urlencoded) |
-| `/api/dispositivos` | DELETE | `id=X` | Elimina un dispositivo |
-| `/api/conexiones` | GET | - | Mapa de conexiones en JSON |
-| `/api/trafico` | GET | `limite=N` (opcional, def. 20, máx. 100) | Últimos paquetes capturados en JSON |
-| `/script.js` | GET | - | JS del frontend web |
+| Endpoint | Método | Parámetros | Auth | Comportamiento |
+|----------|--------|-----------|------|-----------------|
+| `/` | GET | - | pública | Sirve el frontend web (`www/index.html`) |
+| `/script.js` | GET | - | pública | JS del frontend web |
+| `/login` | POST | body: `usuario,clave` | pública | Devuelve un JWT si las credenciales son correctas |
+| `/vulnerable` | GET | `nombre=X` | Basic Auth | Busca dispositivo — **SQL vulnerable** |
+| `/seguro` | GET | `nombre=X` | Basic Auth | Busca dispositivo — **SQL parametrizado** |
+| `/api/dispositivos` | GET | - | Bearer (JWT) | Lista de dispositivos en JSON |
+| `/api/dispositivos` | POST | body: `nombre,ip,mac,tipo` | Bearer (JWT) | Crea un dispositivo (form-urlencoded) |
+| `/api/dispositivos` | DELETE | `id=X` | Bearer (JWT) | Elimina un dispositivo |
+| `/api/conexiones` | GET | - | Bearer (JWT) | Mapa de conexiones en JSON |
+| `/api/trafico` | GET | `limite=N` (opcional, def. 20, máx. 100) | Bearer (JWT) | Últimos paquetes capturados en JSON |
+
+### Autenticación — dos mecanismos conviven a propósito
+
+- **`/vulnerable` y `/seguro`** siguen usando **Basic Auth** exactamente como
+  antes (`curl -u roman:password ...`) — son el corazón pedagógico de la demo
+  de SQL injection y no se tocaron para no romper el flujo de testing ya
+  documentado más abajo.
+- **`/api/*`** ahora requiere un **JWT** (`Authorization: Bearer <token>`), que
+  se obtiene con `POST /login` (mismas credenciales `NETMONITOR_USER`/`PASS`).
+  El token expira a la hora y se firma con HMAC-SHA256 usando el secreto de
+  `NETMONITOR_JWT_SECRET` (obligatoria — si no está seteada, `/login` y la
+  validación de tokens fallan cerrado):
+  ```bash
+  export NETMONITOR_JWT_SECRET=un-secreto-largo-y-aleatorio
+  ```
+- El frontend (`www/index.html`) ahora tiene un formulario de login real (en
+  vez del popup nativo de Basic Auth): pide usuario/clave, guarda el JWT en
+  `localStorage`, y lo manda en cada request a `/api/*`. Si el token vence,
+  vuelve a mostrar el login automáticamente.
+
+### Rate limiting — bloqueo por IP
+
+Cualquier IP que acumule 5 respuestas `401` (falla de Basic Auth, JWT o
+`/login`) en los últimos 60 segundos recibe `429 Too Many Requests` en
+cualquier endpoint, hasta que la ventana de tiempo se corre. Se apoya en la
+misma tabla `logs` (Fase 2) — no hace falta estado nuevo.
 
 El frontend (`www/index.html`) incluye un formulario para agregar dispositivos,
 un botón "Eliminar" por fila, y una sección de tráfico en tiempo real que
