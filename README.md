@@ -61,11 +61,10 @@ Genera los binarios: `netmonitor`, `captura`, `scanner`, `servidor`
 
 ### Opción 1 — Iniciar todo de una vez (recomendado)
 ```bash
-# Setear credenciales para el servidor HTTP
-export NETMONITOR_USER=roman
-export NETMONITOR_PASS=tu_password
+# Primera vez: crear .env con la conexión a la DB y las credenciales del servidor HTTP
+cp .env.example .env   # y editar los valores
 
-# Ejecutar el script de inicio
+# Ejecutar el script de inicio (carga .env solo)
 ./scripts/iniciar.sh
 ```
 
@@ -150,6 +149,25 @@ Devuelve 0 resultados — el input se trata como texto literal, nunca como SQL.
 ## Estructura de directorios
 
 ## Configuración inicial (primera vez)
+
+### 0. Crear el archivo .env
+```bash
+cp .env.example .env
+chmod 600 .env
+```
+
+Ahí van la conexión a la DB (`NETMONITOR_DB_*`) y las credenciales del servidor HTTP
+(`NETMONITOR_USER`, `NETMONITOR_PASS`, `NETMONITOR_JWT_SECRET`). Los scripts de `scripts/`
+lo cargan solos y funcionan desde cualquier carpeta donde esté clonado el repo.
+Para correr los binarios a mano, cargarlo antes en la terminal:
+
+```bash
+set -a; source .env; set +a
+```
+
+En Linux nativo se puede usar el socket Unix y evitar contraseñas: con
+`NETMONITOR_DB_HOST=/var/run/postgresql` y `NETMONITOR_DB_USER` igual a tu usuario de Linux,
+PostgreSQL te identifica por el sistema (autenticación peer). En ese caso los pasos 1 y 2 no hacen falta.
 
 ### 1. Crear archivo .pgpass para no pedir contraseña
 ```bash
@@ -433,33 +451,42 @@ Interfaz terminal para gestionar dispositivos.
 
 ### Scripts Bash
 
+Los tres cargan `scripts/comun.sh`, que ubica la carpeta del proyecto a partir de la del script,
+lee `.env` y arma la conexión con `NETMONITOR_DB_HOST`, `NETMONITOR_DB_NAME` y `NETMONITOR_DB_USER`
+(mismos valores por defecto que `db.c`). Si `NETMONITOR_DB_PASS` está definida se usa como contraseña;
+si no, `~/.pgpass`.
+
 #### backup.sh
 ```bash
-pg_dump -U claude -h localhost netmonitor_dev > backups/netmonitor_YYYYMMDD_HHMMSS.sql
+pg_dump -h $NETMONITOR_DB_HOST -U $NETMONITOR_DB_USER $NETMONITOR_DB_NAME > backups/netmonitor_YYYYMMDD_HHMMSS.sql
 ```
 - Crea backup completo de la DB
-- Guarda en carpeta `backups/`
-- Mantiene solo los últimos 5 backups (elimina automáticamente los viejos)
+- Guarda en carpeta `backups/` (o en `NETMONITOR_BACKUP_DIR`)
+- Mantiene solo los últimos 5 backups, ordenados por la fecha del nombre (elimina automáticamente los viejos)
+- Si `pg_dump` falla, borra el archivo incompleto
 
 #### reporte.sh
 ```bash
-psql -U claude -h localhost netmonitor_dev -c "[queries]"
+psql -h $NETMONITOR_DB_HOST -U $NETMONITOR_DB_USER $NETMONITOR_DB_NAME -c "[queries]"
 ```
 - Ejecuta 5 consultas SQL distintas
 - Muestra: dispositivos, protocolo, IPs frecuentes, actividad horaria
-- Guarda salida en `reportes/reporte_YYYYMMDD_HHMMSS.txt`
+- Guarda salida en `reportes/reporte_YYYYMMDD_HHMMSS.txt` (o en `NETMONITOR_REPORT_DIR`)
 
 #### iniciar.sh
 ```bash
-sudo service postgresql start
+sudo service postgresql start   [solo si no está corriendo]
 make [si no existen binarios]
 ./scripts/backup.sh
 [menú interactivo]
 ```
-- Arranca PostgreSQL
+- Arranca PostgreSQL (pide sudo solo si hace falta)
 - Verifica binarios compilados (recompila si falta algo)
 - Ejecuta backup automático
 - Presenta menú para elegir qué módulo ejecutar
+- La captura corre sin sudo si `captura` tiene permisos de red
+  (`sudo setcap cap_net_raw,cap_net_admin+eip captura`, repetir después de recompilar);
+  si no, usa `sudo` conservando las variables `NETMONITOR_DB_*`
 
 ## Consultas SQL útiles
 
