@@ -6,6 +6,7 @@
 #include <netinet/tcp.h>
 #include <netinet/udp.h>
 #include <arpa/inet.h>
+#include <sys/socket.h>
 #include "db.h"
 
 // ─────────────────────────────────────
@@ -104,22 +105,105 @@ void procesar_paquete(u_char *args,
 }
 
 // ─────────────────────────────────────
-//  Main
+//  Elegir la interfaz de captura
 // ─────────────────────────────────────
-int main() {
+static int tiene_ipv4(const pcap_if_t *dispositivo) {
+    for (const pcap_addr_t *a = dispositivo->addresses; a != NULL; a = a->next) {
+        if (a->addr != NULL && a->addr->sa_family == AF_INET) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// Devuelve la primera interfaz que no sea loopback, esté activa y tenga IPv4
+// (por ejemplo eth0 en WSL, wlp3s0 o enp0s25 en Linux nativo).
+// El resultado se libera con free(). Si no hay ninguna, devuelve NULL y deja el motivo en errbuf.
+static char *detectar_interfaz(char *errbuf) {
+    pcap_if_t *dispositivos;
+    char *elegida = NULL;
+
+    if (pcap_findalldevs(&dispositivos, errbuf) == PCAP_ERROR) {
+        return NULL;
+    }
+
+    for (pcap_if_t *d = dispositivos; d != NULL; d = d->next) {
+        if (d->flags & PCAP_IF_LOOPBACK) continue;
+        if (!(d->flags & PCAP_IF_UP) || !(d->flags & PCAP_IF_RUNNING)) continue;
+        if (!tiene_ipv4(d)) continue;
+
+        elegida = strdup(d->name);
+        break;
+    }
+
+    if (elegida == NULL) {
+        snprintf(errbuf, PCAP_ERRBUF_SIZE, "no hay ninguna interfaz activa con IPv4");
+    }
+
+    pcap_freealldevs(dispositivos);
+    return elegida;
+}
+
+// ─────────────────────────────────────
+//  Main
+//  Uso: ./captura [interfaz]
+//  Interfaz: argumento > variable NETMONITOR_IFACE > autodetección
+// ─────────────────────────────────────
+int main(int argc, char *argv[]) {
     char errbuf[PCAP_ERRBUF_SIZE];
+    char *interfaz;
+    const char *iface_env = getenv("NETMONITOR_IFACE");
+
+    if (argc > 1 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)) {
+        printf("Uso: %s [interfaz]\n", argv[0]);
+        printf("  Sin argumento usa NETMONITOR_IFACE o, si no está definida,\n");
+        printf("  la primera interfaz activa con IPv4. Ver interfaces: ip -br link\n");
+        return 0;
+    }
+
+    // Elegir interfaz
+    if (argc > 1) {
+        interfaz = strdup(argv[1]);
+    } else if (iface_env != NULL && iface_env[0] != '\0') {
+        interfaz = strdup(iface_env);
+    } else {
+        interfaz = detectar_interfaz(errbuf);
+        if (interfaz == NULL) {
+            printf("Error al elegir interfaz: %s\n", errbuf);
+            printf("  Indicala a mano: %s <interfaz>  (ver: ip -br link)\n", argv[0]);
+            return 1;
+        }
+    }
 
     // Conectar a la DB
     PGconn *conn = conectar();
     printf("✓ Conectado a la DB\n");
 
-    // Abrir interfaz eth0 para captura
-    pcap_t *handle = pcap_open_live("eth0", BUFSIZ, 1, 1000, errbuf);
+    // Abrir la interfaz para captura
+    pcap_t *handle = pcap_open_live(interfaz, BUFSIZ, 1, 1000, errbuf);
     if (handle == NULL) {
-        printf("Error al abrir interfaz: %s\n", errbuf);
+        printf("Error al abrir interfaz %s: %s\n", interfaz, errbuf);
+        printf("  Ver interfaces disponibles: ip -br link\n");
+        free(interfaz);
+        desconectar(conn);
         return 1;
     }
-    printf("✓ Capturando en eth0...\n");
+
+    // procesar_paquete() asume encabezado Ethernet de 14 bytes.
+    // Las placas WiFi en modo normal también se presentan como Ethernet;
+    // "any", túneles y VPN usan otro encabezado y darían datos basura.
+    int enlace = pcap_datalink(handle);
+    if (enlace != DLT_EN10MB) {
+        const char *nombre_enlace = pcap_datalink_val_to_name(enlace);
+        printf("Error: %s no es una interfaz Ethernet/WiFi (tipo de enlace %s)\n",
+               interfaz, nombre_enlace ? nombre_enlace : "desconocido");
+        pcap_close(handle);
+        free(interfaz);
+        desconectar(conn);
+        return 1;
+    }
+
+    printf("✓ Capturando en %s...\n", interfaz);
     printf("  Presioná Ctrl+C para detener\n\n");
 
     // Filtrar solo tráfico IP
@@ -131,6 +215,7 @@ int main() {
     pcap_loop(handle, 0, procesar_paquete, (u_char *)conn);
 
     pcap_close(handle);
+    free(interfaz);
     desconectar(conn);
     return 0;
 }

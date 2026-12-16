@@ -87,12 +87,21 @@ Opciones:
 
 #### Capturador de paquetes (tiempo real)
 ```bash
-# Necesita permisos de superusuario
-sudo ./captura
+# Necesita permisos de red. Opción recomendada (una vez, y de nuevo después de recompilar):
+sudo setcap cap_net_raw,cap_net_admin+eip ./captura
+./captura              # elige sola la primera interfaz activa con IPv4
+./captura wlp3s0       # o una interfaz concreta (ver: ip -br link)
+
+# Alternativa: sudo -E ./captura (conserva las variables de entorno).
+# No sirve con la conexión por socket sin contraseña: como root, PostgreSQL no te reconoce como tu usuario.
 
 # Genera entrada en tabla "trafico" automáticamente
 # Ctrl+C para detener
 ```
+
+La interfaz se elige así: argumento > variable `NETMONITOR_IFACE` > autodetección
+(primera interfaz que no sea loopback, esté activa y tenga IPv4: `eth0` en WSL,
+`wlp3s0` o `enp0s25` en Linux nativo).
 
 #### Scanner de red
 ```bash
@@ -316,13 +325,17 @@ insertar_dispositivo(conn, "Celular", "192.168.0.50", "AA:BB:CC:DD:EE:FF", "celu
 
 ### captura.c — Capturador de paquetes (libpcap)
 
-Captura tráfico en tiempo real en la interfaz eth0 (WSL).
+Captura tráfico en tiempo real en la interfaz indicada (`./captura <interfaz>` o `NETMONITOR_IFACE`)
+o, si no se indica, en la primera interfaz activa con IPv4 que encuentra.
 
 **Cómo funciona:**
-1. `pcap_open_live()` — abre eth0 para captura
-2. `pcap_compile()` — compila un filtro BPF (Basic Packet Filter)
-3. `pcap_loop()` — escucha indefinidamente, llama callback por cada paquete
-4. Callback `procesar_paquete()` — extrae headers, identifica protocolo, inserta en DB
+1. `pcap_findalldevs()` — si no se indicó interfaz, elige la primera que no sea loopback, esté activa y tenga IPv4
+2. `pcap_open_live()` — abre la interfaz para captura
+3. `pcap_datalink()` — verifica que tenga encabezado Ethernet (las placas WiFi en modo normal también lo usan;
+   `any`, túneles y VPN no, y se rechazan)
+4. `pcap_compile()` — compila un filtro BPF (Basic Packet Filter)
+5. `pcap_loop()` — escucha indefinidamente, llama callback por cada paquete
+6. Callback `procesar_paquete()` — extrae headers, identifica protocolo, inserta en DB
 
 **Protocolos soportados:**
 - ICMP (ping) — puerto 0
@@ -334,8 +347,9 @@ Captura tráfico en tiempo real en la interfaz eth0 (WSL).
 
 **Limitación actual:**
 - No captura el payload (contenido de los datos)
-- eth0 es una interfaz virtual — no ve WiFi directamente
-- Para capturar tráfico real WiFi, necesitaría VM con Linux nativa en modo bridge
+- En WSL, eth0 es una interfaz virtual — no ve WiFi directamente
+  (en Linux nativo se puede capturar en la placa WiFi, por ejemplo `wlp3s0`)
+- En WiFi, sin modo monitor, solo ve el tráfico del propio equipo y el broadcast
 
 ### scanner.c — Detector de dispositivos
 
@@ -539,9 +553,15 @@ ORDER BY ip_origen;
 
 ### `captura` no muestra paquetes
 **Causa:** 
-- No hay tráfico en eth0 en ese momento
-- eth0 es interfaz virtual — no captura todo el tráfico
-**Solución:** Generá tráfico con `ping`, `curl`, `nslookup` desde otra terminal
+- No hay tráfico en la interfaz elegida en ese momento
+- Se eligió otra interfaz (la muestra al arrancar: "Capturando en ...")
+- En WSL, eth0 es interfaz virtual — no captura todo el tráfico
+**Solución:** Generá tráfico con `ping`, `curl`, `nslookup` desde otra terminal,
+o indicá la interfaz: `./captura wlp3s0`
+
+### `captura`: "You don't have permission to perform this capture"
+**Causa:** El binario no tiene permisos de red (o se recompiló y los perdió)
+**Solución:** `sudo setcap cap_net_raw,cap_net_admin+eip ./captura`
 
 ### `scanner` tarda mucho
 **Causa:** Escanea 254 IPs × 1s timeout = ~4 minutos
