@@ -51,14 +51,14 @@ fi
 
 # captura necesita permisos de red (libpcap).
 # Con capabilities corre como tu usuario y usa la misma conexión a la DB que el resto;
-# sin ellas corre con sudo, conservando las variables NETMONITOR_DB_*.
+# sin ellas corre con sudo, conservando las variables NETMONITOR_DB_* y NETMONITOR_IFACE.
 iniciar_captura() {
     if command -v getcap > /dev/null && getcap "$PROYECTO/captura" | grep -q cap_net_raw; then
         "$PROYECTO/captura"
     else
         echo "  (captura no tiene permisos de red: se ejecuta con sudo)"
         echo "  Para no necesitar sudo: sudo setcap cap_net_raw,cap_net_admin+eip $PROYECTO/captura"
-        sudo --preserve-env=NETMONITOR_DB_HOST,NETMONITOR_DB_NAME,NETMONITOR_DB_USER,NETMONITOR_DB_PASS \
+        sudo --preserve-env=NETMONITOR_DB_HOST,NETMONITOR_DB_NAME,NETMONITOR_DB_USER,NETMONITOR_DB_PASS,NETMONITOR_IFACE \
             "$PROYECTO/captura"
     fi
 }
